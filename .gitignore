@@ -9,3 +9,8 @@ __pycache__/
 .env
 *.pem
 *.key
+data/
+*.zip
+*.xlsx
+pjt02_dummy_data/
+docs/*.png
