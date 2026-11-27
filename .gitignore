@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.streamlit/
+*.py[cod]
+*.csv
+*.db
+*.duckdb
+.env
+*.pem
+*.key

@@ -1,0 +1,17 @@
+[project]
+name = "pjt02-marketing-dashboard"
+version = "0.1.0"
+description = "PJT02 marketing data import and validation prototype"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "streamlit",
+    "duckdb",
+    "pandas",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
