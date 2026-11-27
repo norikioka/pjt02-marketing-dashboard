@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import csv
 import os
 
 import duckdb
@@ -62,8 +63,15 @@ def load_and_validate(directory: Path) -> list[FileReport]:
             reports.append(FileReport(name, 0, ["ファイルがありません"], []))
             continue
         try:
-            frame = pd.read_csv(path, dtype="string", encoding="utf-8-sig", keep_default_na=False)
-        except (OSError, UnicodeError, pd.errors.ParserError) as exc:
+            with path.open(encoding="utf-8-sig", newline="") as source:
+                reader = csv.reader(source)
+                header = next(reader)
+                malformed = sum(len(row) != len(header) for row in reader)
+            if malformed:
+                reports.append(FileReport(name, 0, [f"列数がヘッダーと異なる行: {malformed}件"], []))
+                continue
+            frame = pd.read_csv(path, dtype="string", encoding="utf-8-sig", keep_default_na=False, index_col=False)
+        except (OSError, UnicodeError, csv.Error, StopIteration, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
             reports.append(FileReport(name, 0, [f"CSVを読めません: {type(exc).__name__}"], []))
             continue
         reports.append(validate_frame(name, frame))
@@ -102,7 +110,7 @@ def validate_frame(name: str, frame: pd.DataFrame) -> FileReport:
     numeric = {}
     for column in schema["numbers"]:
         values = frame[column].fillna("")
-        invalid = ~values.str.fullmatch(r"\d+")
+        invalid = ~values.str.fullmatch(r"[0-9]+")
         if int(invalid.sum()):
             errors.append(f"{column}: 非負整数でない値 {int(invalid.sum())}件")
         numeric[column] = pd.to_numeric(values.where(~invalid), errors="coerce")
@@ -111,15 +119,14 @@ def validate_frame(name: str, frame: pd.DataFrame) -> FileReport:
     if duplicated:
         errors.append(f"キー重複: {duplicated}行")
 
-    # A simple, explainable signal: daily total at least 3x or at most 1/3
-    # of the previous positive day. Zero days are excluded from the baseline.
+    # A simple signal: daily total at least 3x or at most 1/3 of
+    # the previous positive day. A current zero is a drop, not a baseline.
     change_column = schema["change"]
     if change_column and not any("日付形式不正" in e for e in errors):
         daily = pd.DataFrame({"date": pd.to_datetime(frame["date"], format="%Y%m%d" if name == "ga4_daily.csv" else "%Y-%m-%d"), "value": numeric[change_column]})
         daily = daily.groupby("date", as_index=False)["value"].sum().sort_values("date")
-        positive = daily.loc[daily["value"] > 0, "value"]
-        previous = positive.shift(1)
-        jumps = ((positive >= previous * 3) | (positive * 3 <= previous)) & previous.notna()
+        previous = daily["value"].where(daily["value"] > 0).ffill().shift(1)
+        jumps = ((daily["value"] >= previous * 3) | (daily["value"] * 3 <= previous)) & previous.notna()
         if int(jumps.sum()):
             warnings.append(f"日次合計の急変: {int(jumps.sum())}日（前回の正の日の3倍以上／3分の1以下）")
 
@@ -130,4 +137,4 @@ def row_counts(reports: list[FileReport]) -> pd.DataFrame:
     """Use DuckDB for the import summary (no persistent database or CSV copy)."""
     source = pd.DataFrame([{"ファイル": r.name, "件数": r.row_count} for r in reports])
     with duckdb.connect(":memory:") as connection:
-        return connection.execute('SELECT "ファイル", SUM("件数") AS "件数" FROM source GROUP BY "ファイル" ORDER BY "ファイル"').df()
+        return connection.execute('SELECT "ファイル", CAST(SUM("件数") AS BIGINT) AS "件数" FROM source GROUP BY "ファイル" ORDER BY "ファイル"').df()

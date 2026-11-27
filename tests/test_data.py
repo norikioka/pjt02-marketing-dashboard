@@ -51,3 +51,24 @@ def test_daily_spike_is_warning():
     report = validate_frame("applications_daily.csv", frame)
     assert not report.errors
     assert any("急変" in issue for issue in report.warnings)
+
+
+def test_zero_day_is_reported_as_drop():
+    frame = pd.concat([sample("applications_daily.csv")] * 2, ignore_index=True)
+    frame.loc[1, "date"] = "2025-11-02"
+    frame.loc[1, "applications"] = "0"
+    assert any("急変" in issue for issue in validate_frame("applications_daily.csv", frame).warnings)
+
+
+def test_full_width_digits_are_rejected():
+    frame = sample("applications_daily.csv")
+    frame.loc[0, "applications"] = "１００"
+    assert any("非負整数でない" in issue for issue in validate_frame("applications_daily.csv", frame).errors)
+
+
+def test_empty_and_ragged_csv_are_reported(tmp_path: Path):
+    (tmp_path / "ga4_daily.csv").write_text("")
+    (tmp_path / "ads_daily.csv").write_text("date,platform\n2025-11-01,Google,extra\n")
+    reports = {report.name: report for report in load_and_validate(tmp_path)}
+    assert reports["ga4_daily.csv"].errors
+    assert any("列数" in issue for issue in reports["ads_daily.csv"].errors)

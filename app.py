@@ -10,7 +10,7 @@ st.title("PJT02 データ取り込み")
 st.caption("4種のCSVの件数と検証結果。数値ダッシュボードは今後の実装対象です。")
 
 reports = load_and_validate(data_dir())
-st.dataframe(row_counts(reports), hide_index=True, use_container_width=True)
+st.dataframe(row_counts(reports), hide_index=True, width="stretch")
 for report in reports:
     st.subheader(report.name)
     if report.errors:
