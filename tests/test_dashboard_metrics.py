@@ -96,6 +96,7 @@ def test_missing_ad_day_and_channel_decline_thresholds():
     assert cpa.set_index(["週", "区分"]).loc[(pd.Timestamp("2025-01-20"), "Paid Social"), "広告データ"] == "揃い"
     decline = channel_decline_table(frames, as_of)
     assert decline.empty
+    assert list(decline.columns) == ["募集回", "チャネル", "直近7日セッション", "CVR①前週比", "判定"]
 
 
 def test_settings_reject_cross_course_previous():

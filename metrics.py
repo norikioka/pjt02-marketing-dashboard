@@ -309,4 +309,5 @@ def channel_decline_table(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp) 
                          "直近7日セッション": recent_sessions, "CVR①前週比": ratio,
                          "判定": "悪化" if eligible and ratio < CHANNEL_DECLINE else
                          "通常" if eligible else "判定なし"})
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["募集回", "チャネル", "直近7日セッション",
+                                       "CVR①前週比", "判定"])
