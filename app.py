@@ -61,6 +61,7 @@ with tabs[0]:
             st.subheader(measure)
             st.line_chart(series.pivot(index="日付", columns="チャネル", values=measure))
         shown = series.copy()
+        shown["日付"] = shown["日付"].dt.date
         for col in ("CVR①", "CVR②"):
             shown[col] = shown[col].map(lambda v: f"{v:.2%}" if pd.notna(v) else "—")
         st.dataframe(shown, hide_index=True, width="stretch")
@@ -71,26 +72,33 @@ with tabs[0]:
         week_start = pd.Timestamp(period[0]).to_period("W-SUN").start_time
         week_end = pd.Timestamp(period[1]).to_period("W-SUN").start_time
         cpa = cpa[cpa["週"].between(week_start, week_end)]
+    cpa = cpa.copy()
+    if not cpa.empty:
+        cpa["週"] = cpa["週"].dt.date
+        for col in ("推定CPA", "媒体CPA（参考）"):
+            cpa[col] = cpa[col].map(lambda v: f"{v:,.0f}円" if pd.notna(v) else "—")
     st.dataframe(cpa, hide_index=True, width="stretch")
-    st.caption("LP到達＝GA4 sessions の合計（募集期間外も表示）。CVR①＝募集期間内の Σ form_start ÷ Σ sessions。"
-               "CVR②＝募集期間内の Σ application_submit ÷ Σ form_start。いずれも合計÷合計。"
-               "CVR②の本申込は GA4 計測値（実数より少ない）。")
-    st.caption("推定CPA＝広告費 ÷（該当チャネルの GA4 本申込 ÷ 募集回全体の GA4 捕捉率）。"
-               "捕捉率＝募集回の GA4 本申込 ÷ 申込実数。Paid Search＝Google広告、"
-               "Paid Social＝Meta広告＋X広告。GA4のチャネル内訳比率は正しく、総量だけ足りないと仮定。"
-               "媒体CPA（参考）＝広告費 ÷ 媒体コンバージョン。媒体ごとに計測方法が異なります。")
+    st.caption("LP到達＝LPを訪れた数（募集期間外も表示）。CVR①＝申込ボタンを押した数 ÷ "
+               "LPを訪れた数（募集期間内）。CVR②＝本申込ボタンを押した数 ÷ "
+               "申込ボタンを押した数（募集期間内）。割合はいずれも合計件数から計算します。"
+               "本申込ボタンの計測値は申込実数と異なります。")
+    st.caption("推定CPA＝広告費 ÷（該当チャネルで計測した本申込数 ÷ 募集回全体の捕捉率）。"
+               "捕捉率＝計測した本申込数 ÷ 申込実数。検索広告はGoogle広告、"
+               "SNS広告はMeta広告とX広告です。チャネル内の比率が正しく、計測総数だけ不足すると仮定します。"
+               "媒体CPA（参考）＝広告費 ÷ 媒体側の成果件数。媒体ごとに計測方法が異なります。")
 
 with tabs[1]:
     progress = progress_table(frames, as_of)
     styled = progress.style.map(
         lambda v: "background-color: #f8c6c6" if v == "赤" else
-                  "background-color: #fff0b3" if v == "黄" else "",
+                  "background-color: #fff0b3" if v == "黄" else
+                  "background-color: #e3f3e7" if v == "順調" else "",
         subset=["判定"]).format({"達成率": "{:.1%}", "経過割合": "{:.1%}",
                                 "期待達成率": "{:.1%}", "ペース比": "{:.2f}",
                                 "予算消化ペース": "{:.2f}"}, na_rep="—")
     st.dataframe(styled, hide_index=True, width="stretch")
     st.caption("実数＝募集期間内の申込実績。達成率＝実数÷目標。差＝実数−目標。経過割合＝経過日数÷募集日数。"
-               "期待達成率＝前回の累積申込シェア（前回なしは設定した Spring 2回の平均）。"
+               "期待達成率＝前回の累積申込シェア（前回なしは設定した春期2回の平均）。"
                "ペース比＝達成率÷期待達成率。開始7日間は判定せず、0.8未満は赤、0.9未満は黄。"
                "予算消化ペース＝（広告費累計÷広告予算）÷経過割合。0.9未満は使い残し、1.1超は使いすぎ。")
 
@@ -102,7 +110,10 @@ with tabs[2]:
         for measure in ("累積件数", "達成率"):
             st.subheader(measure)
             st.line_chart(comparison, x="経過割合", y=measure, color="募集回")
-        st.dataframe(comparison, hide_index=True, width="stretch")
+        shown = comparison.copy()
+        shown["経過割合"] = shown["経過割合"].map(lambda v: f"{v:.1%}")
+        shown["達成率"] = shown["達成率"].map(lambda v: f"{v:.1%}" if pd.notna(v) else "—")
+        st.dataframe(shown, hide_index=True, width="stretch")
         st.caption("横軸は各募集回の経過日数÷募集日数。達成率は各回の目標に対する累積実数です。")
     else:
         st.info("前回を設定した募集回はありません。")
