@@ -3,9 +3,10 @@
 import pandas as pd
 import pytest
 
-from metrics import (channel_decline_table, channel_timeseries, cpa_by_week,
-                     latest_data_date, previous_comparison, progress_table,
-                     validate_settings)
+from data import SCHEMAS, data_dir, load_and_validate
+from metrics import (backtest_first_red, channel_decline_table, channel_timeseries,
+                     cpa_by_week, cumulative_share_curve, latest_data_date,
+                     previous_comparison, progress_table, validate_settings)
 
 
 def sample_frames():
@@ -71,6 +72,7 @@ def test_channel_rates_use_totals_and_cpa_uses_term_capture_rate():
     # The selected Jan 17–19 has 20+10+10 form starts and 300 sessions.
     week = result[result["日付"].eq(pd.Timestamp("2025-01-13"))].iloc[0]
     assert week["LP到達"] == 300
+    assert week["募集期間内セッション数"] == 300
     assert week["CVR①"] == pytest.approx(40 / 300)
     assert week["CVR②"] == pytest.approx(30 / 40)
     cpa = cpa_by_week(frames, term, as_of)
@@ -89,9 +91,11 @@ def test_missing_ad_day_and_channel_decline_thresholds():
     as_of = pd.Timestamp("2025-01-20")
     table = progress_table(frames, as_of, {"autumn": "spring"}, ("spring",))
     assert table.set_index("募集回").loc["autumn", "広告データ"] == "欠けあり"
-    assert set(cpa_by_week(frames, frames["course_master.csv"].iloc[1], as_of)["広告データ"]) == {"欠けあり"}
+    cpa = cpa_by_week(frames, frames["course_master.csv"].iloc[1], as_of)
+    assert cpa.set_index(["週", "区分"]).loc[(pd.Timestamp("2025-01-13"), "Paid Social"), "広告データ"] == "欠けあり"
+    assert cpa.set_index(["週", "区分"]).loc[(pd.Timestamp("2025-01-20"), "Paid Social"), "広告データ"] == "揃い"
     decline = channel_decline_table(frames, as_of)
-    assert set(decline["判定"]).issubset({"通常", "悪化", "判定なし"})
+    assert decline.empty
 
 
 def test_settings_reject_cross_course_previous():
@@ -108,15 +112,24 @@ def test_channel_decline_uses_two_seven_day_totals_and_session_floor():
     frames["course_master.csv"] = master
     ga = frames["ga4_daily.csv"]
     ga = ga[ga.sessionDefaultChannelGroup.eq("Paid Search")].copy()
-    ga.loc[ga.date.ge(pd.Timestamp("2025-01-14")), "keyEvents_form_start"] = 5
+    ga.loc[ga.date.ge(pd.Timestamp("2025-01-13")), "keyEvents_form_start"] = 5
     frames["ga4_daily.csv"] = ga
-    result = channel_decline_table(frames, pd.Timestamp("2025-01-20")).iloc[0]
+    result = channel_decline_table(frames, pd.Timestamp("2025-01-19")).iloc[0]
     assert result["直近7日セッション"] == 700
     assert result["CVR①前週比"] == pytest.approx(.25)
     assert result["判定"] == "悪化"
     frames["ga4_daily.csv"]["sessions"] = 20
-    result = channel_decline_table(frames, pd.Timestamp("2025-01-20")).iloc[0]
+    result = channel_decline_table(frames, pd.Timestamp("2025-01-19")).iloc[0]
     assert result["判定"] == "判定なし"
+
+
+def test_channel_decline_waits_for_fourteen_days():
+    frames = sample_frames()
+    master = frames["course_master.csv"].iloc[[0]].copy()
+    master.loc[:, "recruitment_end"] = pd.Timestamp("2025-01-20")
+    frames["course_master.csv"] = master
+    before = channel_decline_table(frames, pd.Timestamp("2025-01-13"))
+    assert set(before["判定"]) == {"判定なし"}
 
 
 def test_zero_target_and_budget_are_undefined_without_crashing():
@@ -126,7 +139,8 @@ def test_zero_target_and_budget_are_undefined_without_crashing():
                          {"autumn": "spring"}, ("spring",)).set_index("募集回").loc["autumn"]
     assert row["達成率"] is None or pd.isna(row["達成率"])
     assert row["予算消化ペース"] is None or pd.isna(row["予算消化ペース"])
-    assert row["判定"] == "判定なし"
+    assert row["判定"] == "終了・未達"
+    assert row["予算判定"] == "終了"
 
 
 def test_pace_red_threshold_applies_after_seven_days():
@@ -178,3 +192,104 @@ def test_average_of_two_nonlinear_baseline_curves():
     expected = ((15 + .75 * 5) / 100 + 90 / 180) / 2
     assert row["期待達成率"] == pytest.approx(expected)
     assert row["ペース比"] == pytest.approx((30 / 100) / expected)
+
+
+def test_closed_terms_and_baseline_terms_have_distinct_statuses():
+    frames = sample_frames()
+    apps = frames["applications_daily.csv"]
+    apps.loc[apps.term_id.eq("autumn"), "applications"] = 18
+    table = progress_table(frames, pd.Timestamp("2025-01-20"),
+                           {"autumn": "spring"}, ("spring",)).set_index("募集回")
+    assert table.loc["spring", "判定"] == "基準回"
+    assert table.loc["autumn", "判定"] == "終了・未達"
+    assert pd.isna(table.loc["autumn", "ペース比"])
+    assert table.loc["autumn", "予算判定"] == "終了"
+    apps.loc[apps.term_id.eq("autumn"), "applications"] = 20
+    assert progress_table(frames, pd.Timestamp("2025-01-20"),
+                          {"autumn": "spring"}, ("spring",)).set_index("募集回").loc[
+                              "autumn", "判定"] == "終了・達成"
+
+
+def test_incomplete_curve_is_not_renormalized_and_historical_date_is_correct():
+    frames = sample_frames()
+    apps = frames["applications_daily.csv"]
+    apps.loc[apps.term_id.eq("spring"), "applications"] = [2] * 5 + [18] * 5
+    spring = frames["course_master.csv"].iloc[0]
+    assert cumulative_share_curve(apps, spring, pd.Timestamp("2025-01-05")) == []
+    old = progress_table(frames, pd.Timestamp("2025-01-05"),
+                         {"autumn": "spring"}, ("spring",)).set_index("募集回")
+    assert pd.isna(old.loc["spring", "期待達成率"])
+    assert old.loc["spring", "判定"] == "基準回"
+    curve = cumulative_share_curve(apps, spring, pd.Timestamp("2025-01-10"))
+    assert curve[5] == pytest.approx((.5, .1))
+    assert curve[5][1] != pytest.approx(.5)
+    historical = progress_table(frames, pd.Timestamp("2025-01-18"),
+                                {"autumn": "spring"}, ("spring",)).set_index("募集回")
+    assert historical.loc["autumn", "期待達成率"] == pytest.approx(.64)
+
+
+def test_yellow_boundary_and_backtest_dates():
+    frames = sample_frames()
+    frames["course_master.csv"].loc[1, "target_applications"] = 100
+    apps = frames["applications_daily.csv"]
+    apps.loc[apps.term_id.eq("autumn"), "applications"] = 9
+    row = progress_table(frames, pd.Timestamp("2025-01-18"),
+                         {"autumn": "spring"}, ("spring",)).set_index("募集回").loc["autumn"]
+    assert row["ペース比"] == pytest.approx(.9)
+    assert row["判定"] == "順調"
+    apps.loc[apps.term_id.eq("autumn"), "applications"] = 8
+    result = backtest_first_red("autumn", frames, {"autumn": "spring"}, ("spring",))
+    assert result["初黄日"] == pd.Timestamp("2025-01-18").date()
+    assert result["初黄から締切までの日数"] == 2
+    assert result["初赤日"] is None
+
+
+def test_sessions_outside_recruitment_do_not_enter_cvr_denominator():
+    frames = sample_frames()
+    term = frames["course_master.csv"].iloc[1]
+    result = channel_timeseries(frames, term, ["Paid Search"],
+                                pd.Timestamp("2025-01-09"), pd.Timestamp("2025-01-11"), "日次")
+    assert result["LP到達"].tolist() == [100, 100, 100]
+    assert result["募集期間内セッション数"].tolist() == [0, 0, 100]
+    assert pd.isna(result["CVR①"].iloc[0])
+    assert result["CVR①"].iloc[2] == pytest.approx(.2)
+
+
+def test_settings_reject_overlapping_terms_on_same_lp():
+    frames = sample_frames()
+    frames["course_master.csv"].loc[1, "recruitment_start"] = pd.Timestamp("2025-01-10")
+    with pytest.raises(ValueError, match="募集期間が重な"):
+        validate_settings(frames["course_master.csv"], {}, ("spring",))
+
+
+def test_ad_platforms_are_taken_from_observed_term_data():
+    frames = sample_frames()
+    ads = frames["ads_daily.csv"]
+    frames["ads_daily.csv"] = ads[ads.platform.ne("X広告")]
+    table = progress_table(frames, pd.Timestamp("2025-01-19"),
+                           {"autumn": "spring"}, ("spring",)).set_index("募集回")
+    assert table.loc["autumn", "広告データ"] == "揃い"
+
+
+def test_distributed_data_reference_values_when_available():
+    directory = data_dir()
+    if any(not (directory / name).is_file() for name in SCHEMAS):
+        pytest.skip("配布データがありません")
+    frames, reports = load_and_validate(directory)
+    assert not any(report.errors for report in reports)
+    table = progress_table(frames, latest_data_date(frames)).set_index("募集回")
+    assert table.loc["D-2026A", "期待達成率"] == pytest.approx(.6071, abs=.0001)
+    assert table.loc["B-2026A", "予算消化ペース"] == pytest.approx(1.1230, abs=.0001)
+
+    term = frames["course_master.csv"].set_index("term_id").loc["A-2026S"]
+    active = lambda frame: frame[frame.date.between(term.recruitment_start, term.recruitment_end)]
+    ga = active(frames["ga4_daily.csv"].loc[
+        frames["ga4_daily.csv"].landingPage.eq(term.landing_page)])
+    apps = active(frames["applications_daily.csv"].loc[
+        frames["applications_daily.csv"].term_id.eq("A-2026S")])
+    ads = active(frames["ads_daily.csv"].loc[
+        frames["ads_daily.csv"].term_id.eq("A-2026S")])
+    paid = ga[ga.sessionDefaultChannelGroup.isin(["Paid Search", "Paid Social"])]
+    capture = ga.keyEvents_application_submit.sum() / apps.applications.sum()
+    estimated_cpa = ads.cost_jpy.sum() / (paid.keyEvents_application_submit.sum() / capture)
+    assert estimated_cpa == pytest.approx(1553.08, abs=.01)

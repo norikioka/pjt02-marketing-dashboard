@@ -1,5 +1,7 @@
 """Definitions used by later dashboard views."""
 
+from math import isclose
+
 import pandas as pd
 
 from settings import (BASELINE_TERM_IDS, BUDGET_HIGH, BUDGET_LOW,
@@ -56,6 +58,10 @@ def validate_settings(master: pd.DataFrame, previous: dict[str, str] = PREVIOUS_
     terms = master.set_index("term_id")
     if not baseline or any(term not in terms.index for term in baseline):
         raise ValueError("平均曲線の元になる募集回がマスタにありません")
+    for _, group in master.sort_values("recruitment_start").groupby("landing_page"):
+        if (group.recruitment_start.iloc[1:].reset_index(drop=True) <=
+                group.recruitment_end.iloc[:-1].reset_index(drop=True)).any():
+            raise ValueError("同じLPの募集期間が重なっています")
     for term, prior in previous.items():
         if term not in terms.index or prior not in terms.index:
             raise ValueError(f"前回関係の募集回がマスタにありません: {term}")
@@ -100,19 +106,24 @@ def channel_timeseries(frames: dict[str, pd.DataFrame], term: pd.Series,
     grouped["CVR①"] = grouped.apply(lambda r: _division(r.form, r.active_sessions), axis=1)
     grouped["CVR②"] = grouped.apply(lambda r: _division(r.submit, r.form), axis=1)
     return grouped.rename(columns={"period": "日付", "sessionDefaultChannelGroup": "チャネル",
-                                   "sessions": "LP到達"})[["日付", "チャネル", "LP到達", "CVR①", "CVR②"]]
+                                   "sessions": "LP到達", "active_sessions": "募集期間内セッション数"})[
+                                       ["日付", "チャネル", "LP到達", "募集期間内セッション数", "CVR①", "CVR②"]]
 
 
 def ad_missing_days(frames: dict[str, pd.DataFrame], term: pd.Series,
-                    as_of: pd.Timestamp) -> bool:
+                    as_of: pd.Timestamp, start: pd.Timestamp | None = None,
+                    platforms: set[str] | None = None) -> bool:
     ads = frames["ads_daily.csv"]
     ads = ads[ads.term_id.eq(term.term_id)]
     end = min(as_of, term.recruitment_end)
     if end < term.recruitment_start:
         return False
-    dates = pd.date_range(term.recruitment_start, end)
-    # The supplied ad feed has one daily row per Google, Meta and X platform.
-    platforms = ("Google広告", "Meta広告", "X広告")
+    dates = pd.date_range(max(term.recruitment_start, start) if start is not None else
+                          term.recruitment_start, end)
+    if platforms is None:
+        platforms = set(ads.platform.dropna().unique())
+    if not platforms:
+        return True
     return any(len(dates.difference(pd.DatetimeIndex(ads.loc[ads.platform.eq(p), "date"]))) > 0
                for p in platforms)
 
@@ -134,11 +145,16 @@ def cpa_by_week(frames: dict[str, pd.DataFrame], term: pd.Series,
     ads["週"] = ads.date.dt.to_period("W-SUN").dt.start_time
     submits = ga.groupby(["週", "区分"]).keyEvents_application_submit.sum()
     costs = ads.groupby(["週", "区分"])[["cost_jpy", "platform_conversions"]].sum()
-    missing = ad_missing_days(frames, term, as_of)
+    platforms_by_channel = {channel: set(group.platform.dropna())
+                            for channel, group in ads.groupby("区分")}
     rows = []
     for (week, channel), item in costs.iterrows():
         observed = submits.get((week, channel), 0)
         estimated = _division(item.cost_jpy, observed / capture) if capture else None
+        week_end = min(week + pd.Timedelta(days=6), as_of)
+        missing = ad_missing_days(frames, term, week_end,
+                                  max(week, term.recruitment_start),
+                                  platforms_by_channel[channel])
         rows.append({"週": week, "区分": channel, "推定CPA": estimated,
                      "媒体CPA（参考）": _division(item.cost_jpy, item.platform_conversions),
                      "広告データ": "欠けあり" if missing else "揃い"})
@@ -147,23 +163,25 @@ def cpa_by_week(frames: dict[str, pd.DataFrame], term: pd.Series,
 
 def cumulative_share_curve(apps: pd.DataFrame, term: pd.Series,
                            as_of: pd.Timestamp) -> list[tuple[float, float]]:
-    """Full recruitment curve; incomplete terms end at their observed progress."""
+    """Return a complete recruitment curve only after the term has ended."""
+    if as_of < term.recruitment_end:
+        return []
     days = pd.date_range(term.recruitment_start, term.recruitment_end)
     if len(days) == 0:
         return [(0.0, 0.0)]
-    observed = apps[apps.term_id.eq(term.term_id) & apps.date.le(as_of)]
+    observed = apps[apps.term_id.eq(term.term_id) &
+                    apps.date.between(term.recruitment_start, term.recruitment_end)]
     counts = observed.groupby("date").applications.sum().reindex(days, fill_value=0)
     total = counts.sum()
-    last = min(len(days), max(0, (as_of - term.recruitment_start).days + 1))
     points = [(0.0, 0.0)]
     if total:
         points += [((i + 1) / len(days), float(counts.iloc[:i + 1].sum() / total))
-                   for i in range(last)]
+                   for i in range(len(days))]
     return points
 
 
 def curve_value(curve: list[tuple[float, float]], elapsed: float) -> float | None:
-    if elapsed > curve[-1][0] or elapsed < 0:
+    if not curve or elapsed > curve[-1][0] or elapsed < 0:
         return None
     for index in range(1, len(curve)):
         right_x, right_y = curve[index]
@@ -195,19 +213,24 @@ def progress_table(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp,
         source = [previous[term.term_id]] if term.term_id in previous else list(baseline)
         shares = [curve_value(curves[item], elapsed) for item in source]
         expected = sum(shares) / len(shares) if all(v is not None for v in shares) else None
-        pace = _division(achievement, expected) if expected else None
-        if elapsed_days <= NO_PACE_JUDGMENT_DAYS or pace is None:
+        ended = as_of >= term.recruitment_end
+        pace = _division(achievement, expected) if expected and not ended else None
+        if term.term_id in baseline:
+            judgment = "基準回"
+        elif ended:
+            judgment = "終了・達成" if achievement is not None and achievement >= 1 else "終了・未達"
+        elif elapsed_days <= NO_PACE_JUDGMENT_DAYS or pace is None:
             judgment = "判定なし"
-        elif pace < PACE_RED:
+        elif pace < PACE_RED and not isclose(pace, PACE_RED, rel_tol=0, abs_tol=1e-12):
             judgment = "赤"
-        elif pace < PACE_YELLOW:
+        elif pace < PACE_YELLOW and not isclose(pace, PACE_YELLOW, rel_tol=0, abs_tol=1e-12):
             judgment = "黄"
         else:
             judgment = "順調"
         cost = ads.loc[ads.term_id.eq(term.term_id) &
                        ads.date.between(term.recruitment_start, end), "cost_jpy"].sum()
         budget_pace = _division(_division(cost, term.ad_budget_jpy), elapsed) if elapsed else None
-        budget_status = ("判定なし" if budget_pace is None else
+        budget_status = ("終了" if ended else "判定なし" if budget_pace is None else
                          "使いすぎ" if budget_pace > BUDGET_HIGH else
                          "使い残し" if budget_pace < BUDGET_LOW else "適正")
         rows.append({"募集回": term.term_id, "講座": term.course_name,
@@ -218,6 +241,30 @@ def progress_table(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp,
                      "予算判定": budget_status,
                      "広告データ": "欠けあり" if ad_missing_days(frames, pd.Series(term._asdict()), as_of) else "揃い"})
     return pd.DataFrame(rows)
+
+
+def backtest_first_red(term_id: str, frames: dict[str, pd.DataFrame] | None = None,
+                       previous: dict[str, str] = PREVIOUS_TERM_BY_TERM,
+                       baseline: tuple[str, ...] = BASELINE_TERM_IDS) -> dict[str, object]:
+    """Find the first yellow and red dates using only data available on each day."""
+    if frames is None:
+        from data import data_dir, load_and_validate
+        frames, reports = load_and_validate(data_dir())
+        if any(report.errors for report in reports):
+            raise ValueError("データの取り込みにエラーがあります")
+    master = frames["course_master.csv"].set_index("term_id")
+    if term_id not in master.index:
+        raise ValueError(f"募集回がありません: {term_id}")
+    term = master.loc[term_id]
+    found = {"黄": None, "赤": None}
+    for day in pd.date_range(term.recruitment_start, term.recruitment_end):
+        judgment = progress_table(frames, day, previous, baseline).set_index("募集回").loc[term_id, "判定"]
+        if judgment in found and found[judgment] is None:
+            found[judgment] = day.date()
+    return {"募集回": term_id, "初黄日": found["黄"], "初黄から締切までの日数":
+            (term.recruitment_end.date() - found["黄"]).days if found["黄"] else None,
+            "初赤日": found["赤"], "初赤から締切までの日数":
+            (term.recruitment_end.date() - found["赤"]).days if found["赤"] else None}
 
 
 def previous_comparison(frames: dict[str, pd.DataFrame], term_id: str,
@@ -243,6 +290,8 @@ def previous_comparison(frames: dict[str, pd.DataFrame], term_id: str,
 def channel_decline_table(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp) -> pd.DataFrame:
     rows = []
     for term in frames["course_master.csv"].itertuples(index=False):
+        if as_of >= term.recruitment_end:
+            continue
         end = min(as_of, term.recruitment_end)
         ga = frames["ga4_daily.csv"]
         ga = ga[ga.landingPage.eq(term.landing_page) &
