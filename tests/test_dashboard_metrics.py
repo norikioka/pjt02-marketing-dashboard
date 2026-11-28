@@ -149,3 +149,32 @@ def test_latest_date_and_missing_ads_do_not_hide_trailing_day():
     row = progress_table(frames, as_of, {"autumn": "spring"}, ("spring",))
     assert row.set_index("募集回").loc["autumn", "実数"] == 200
     assert row.set_index("募集回").loc["autumn", "広告データ"] == "欠けあり"
+
+
+def test_average_of_two_nonlinear_baseline_curves():
+    frames = sample_frames()
+    apps = frames["applications_daily.csv"]
+    apps.loc[apps.term_id.eq("spring"), "applications"] = [5] * 5 + [15] * 5
+    apps.loc[apps.term_id.eq("autumn"), "applications"] = [30] * 5 + [10] * 5
+    frames["course_master.csv"].loc[1, "recruitment_end"] = pd.Timestamp("2025-01-18")
+    apps = apps[~(apps.term_id.eq("autumn") &
+                  apps.date.gt(pd.Timestamp("2025-01-18")))].copy()
+    new_term = frames["course_master.csv"].iloc[[0]].copy()
+    new_term.loc[:, "course_id"] = "two"
+    new_term.loc[:, "term_id"] = "new"
+    new_term.loc[:, "landing_page"] = "/two/"
+    new_term.loc[:, "recruitment_start"] = pd.Timestamp("2025-01-21")
+    new_term.loc[:, "recruitment_end"] = pd.Timestamp("2025-01-28")
+    frames["course_master.csv"] = pd.concat([frames["course_master.csv"], new_term],
+                                             ignore_index=True)
+    frames["applications_daily.csv"] = pd.concat([
+        apps, pd.DataFrame({"date": pd.to_datetime(["2025-01-21", "2025-01-22", "2025-01-23"]),
+                            "term_id": ["new"] * 3, "applications": [10] * 3})
+    ], ignore_index=True)
+    row = progress_table(frames, pd.Timestamp("2025-01-23"), {},
+                         ("spring", "autumn")).set_index("募集回").loc["new"]
+    # At 3/8 elapsed, Spring interpolates between days 3 and 4;
+    # Autumn is exactly day 3 of 8.
+    expected = ((15 + .75 * 5) / 100 + 90 / 180) / 2
+    assert row["期待達成率"] == pytest.approx(expected)
+    assert row["ペース比"] == pytest.approx((30 / 100) / expected)

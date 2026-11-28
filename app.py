@@ -66,6 +66,7 @@ with tabs[0]:
         st.dataframe(shown, hide_index=True, width="stretch")
     st.subheader("広告CPA（週次）")
     cpa = cpa_by_week(frames, term, as_of)
+    cpa = cpa[cpa["区分"].isin(chosen)]
     if len(period) == 2:
         week_start = pd.Timestamp(period[0]).to_period("W-SUN").start_time
         week_end = pd.Timestamp(period[1]).to_period("W-SUN").start_time
