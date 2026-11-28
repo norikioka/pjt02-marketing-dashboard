@@ -1,15 +1,18 @@
-"""Minimal import status screen for the PJT02 prototype."""
+"""PJT02 local marketing dashboard."""
 
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 from data import data_dir, load_and_validate, row_counts
+from metrics import (channel_decline_table, channel_timeseries, cpa_by_week,
+                     latest_data_date, previous_comparison, progress_table)
+from settings import PREVIOUS_TERM_BY_TERM
 
+st.set_page_config(page_title="PJT02 マーケ数値管理", layout="wide")
+st.title("PJT02 マーケ数値管理")
 
-st.set_page_config(page_title="PJT02 データ取り込み", layout="wide")
-st.title("PJT02 データ取り込み")
-st.caption("4種のCSVの件数と検証結果。数値ダッシュボードは今後の実装対象です。")
 
 @st.cache_data
 def read_data(directory: str):
@@ -17,13 +20,98 @@ def read_data(directory: str):
 
 
 frames, reports = read_data(str(data_dir()))
-st.dataframe(row_counts(reports), hide_index=True, width="stretch")
-for report in reports:
-    st.subheader(report.name)
-    if report.errors:
+tabs = st.tabs(["チャネル別時系列", "目標進捗", "前回比較", "チャネル悪化", "取り込み状況"])
+with tabs[4]:
+    st.dataframe(row_counts(reports), hide_index=True, width="stretch")
+    for report in reports:
+        st.subheader(report.name)
         for issue in report.errors:
             st.error(issue)
+        if not report.errors:
+            st.success("列・値・日付・重複の検証を通過")
+        for issue in report.warnings:
+            st.warning(issue)
+
+if any(report.errors for report in reports):
+    st.error("データのエラーを修正するとダッシュボードを表示できます。")
+    st.stop()
+
+master = frames["course_master.csv"]
+as_of = latest_data_date(frames)
+st.caption(f"基準日: データ最終日 {as_of.date()}")
+
+with tabs[0]:
+    course = st.selectbox("講座（LP）", master.course_name.unique())
+    terms = master[master.course_name.eq(course)]
+    term_id = st.selectbox("募集回", terms.term_id.tolist())
+    term = master[master.term_id.eq(term_id)].iloc[0]
+    ga = frames["ga4_daily.csv"]
+    channels = sorted(ga.loc[ga.landingPage.eq(term.landing_page),
+                             "sessionDefaultChannelGroup"].unique())
+    chosen = st.multiselect("チャネル", channels, default=channels)
+    minimum, maximum = ga.date.min().date(), as_of.date()
+    period = st.date_input("期間", (max(minimum, term.recruitment_start.date()),
+                                    min(maximum, term.recruitment_end.date())),
+                           min_value=minimum, max_value=maximum)
+    frequency = st.radio("集計単位", ["日次", "週次"], horizontal=True)
+    if len(period) == 2 and chosen:
+        series = channel_timeseries(frames, term, chosen, pd.Timestamp(period[0]),
+                                    pd.Timestamp(period[1]), frequency)
+        for measure in ("LP到達", "CVR①", "CVR②"):
+            st.subheader(measure)
+            st.line_chart(series.pivot(index="日付", columns="チャネル", values=measure))
+        shown = series.copy()
+        for col in ("CVR①", "CVR②"):
+            shown[col] = shown[col].map(lambda v: f"{v:.2%}" if pd.notna(v) else "—")
+        st.dataframe(shown, hide_index=True, width="stretch")
+    st.subheader("広告CPA（週次）")
+    cpa = cpa_by_week(frames, term, as_of)
+    if len(period) == 2:
+        week_start = pd.Timestamp(period[0]).to_period("W-SUN").start_time
+        week_end = pd.Timestamp(period[1]).to_period("W-SUN").start_time
+        cpa = cpa[cpa["週"].between(week_start, week_end)]
+    st.dataframe(cpa, hide_index=True, width="stretch")
+    st.caption("LP到達＝GA4 sessions の合計（募集期間外も表示）。CVR①＝募集期間内の Σ form_start ÷ Σ sessions。"
+               "CVR②＝募集期間内の Σ application_submit ÷ Σ form_start。いずれも合計÷合計。"
+               "CVR②の本申込は GA4 計測値（実数より少ない）。")
+    st.caption("推定CPA＝広告費 ÷（該当チャネルの GA4 本申込 ÷ 募集回全体の GA4 捕捉率）。"
+               "捕捉率＝募集回の GA4 本申込 ÷ 申込実数。Paid Search＝Google広告、"
+               "Paid Social＝Meta広告＋X広告。GA4のチャネル内訳比率は正しく、総量だけ足りないと仮定。"
+               "媒体CPA（参考）＝広告費 ÷ 媒体コンバージョン。媒体ごとに計測方法が異なります。")
+
+with tabs[1]:
+    progress = progress_table(frames, as_of)
+    styled = progress.style.map(
+        lambda v: "background-color: #f8c6c6" if v == "赤" else
+                  "background-color: #fff0b3" if v == "黄" else "",
+        subset=["判定"]).format({"達成率": "{:.1%}", "経過割合": "{:.1%}",
+                                "期待達成率": "{:.1%}", "ペース比": "{:.2f}",
+                                "予算消化ペース": "{:.2f}"}, na_rep="—")
+    st.dataframe(styled, hide_index=True, width="stretch")
+    st.caption("実数＝募集期間内の申込実績。達成率＝実数÷目標。差＝実数−目標。経過割合＝経過日数÷募集日数。"
+               "期待達成率＝前回の累積申込シェア（前回なしは設定した Spring 2回の平均）。"
+               "ペース比＝達成率÷期待達成率。開始7日間は判定せず、0.8未満は赤、0.9未満は黄。"
+               "予算消化ペース＝（広告費累計÷広告予算）÷経過割合。0.9未満は使い残し、1.1超は使いすぎ。")
+
+with tabs[2]:
+    comparable = [item for item in PREVIOUS_TERM_BY_TERM if item in master.term_id.values]
+    if comparable:
+        selected = st.selectbox("比較する募集回", comparable)
+        comparison = previous_comparison(frames, selected, as_of)
+        for measure in ("累積件数", "達成率"):
+            st.subheader(measure)
+            st.line_chart(comparison, x="経過割合", y=measure, color="募集回")
+        st.dataframe(comparison, hide_index=True, width="stretch")
+        st.caption("横軸は各募集回の経過日数÷募集日数。達成率は各回の目標に対する累積実数です。")
     else:
-        st.success("列・値・日付・重複の検証を通過")
-    for issue in report.warnings:
-        st.warning(issue)
+        st.info("前回を設定した募集回はありません。")
+
+with tabs[3]:
+    decline = channel_decline_table(frames, as_of)
+    styled = decline.style.map(
+        lambda v: "background-color: #f8c6c6" if v == "悪化" else "",
+        subset=["判定"]).format({"CVR①前週比": "{:.2f}"}, na_rep="—")
+    st.dataframe(styled, hide_index=True, width="stretch")
+    st.caption("チャネル悪化＝募集期間内の直近7日 CVR① ÷ その前の7日 CVR①。"
+               "直近7日セッションが300未満、募集開始14日未満、または分母が0なら判定なし。"
+               "前週比0.7未満を悪化と判定します。")
