@@ -1,6 +1,6 @@
 """Definitions used by later dashboard views."""
 
-from math import isclose
+from math import ceil, isclose
 
 import pandas as pd
 
@@ -239,6 +239,9 @@ def progress_table(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp,
         expected = sum(shares) / len(shares) if all(v is not None for v in shares) else None
         ended = as_of >= term.recruitment_end
         pace = _division(achievement, expected) if expected and not ended else None
+        forecast = (None if term.term_id in baseline or elapsed_days <= NO_PACE_JUDGMENT_DAYS
+                    else actual if ended else _division(actual, expected))
+        forecast_ratio = _division(forecast, term.target_applications)
         if term.term_id in baseline:
             judgment = "基準回"
         elif ended:
@@ -260,10 +263,46 @@ def progress_table(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp,
         rows.append({"募集回": term.term_id, "講座": term.course_name,
                      "目標": term.target_applications, "実数": actual,
                      "差": actual - term.target_applications, "達成率": achievement,
+                     "着地予測": forecast, "目標比": forecast_ratio,
                      "経過割合": elapsed, "期待達成率": expected, "ペース比": pace,
                      "判定": judgment, "予算消化ペース": budget_pace,
                      "予算判定": budget_status,
                      "広告データ": "欠けあり" if ad_missing_days(frames, pd.Series(term._asdict()), as_of) else "揃い"})
+    return pd.DataFrame(rows)
+
+
+def backtest_forecast(term_id: str, checkpoints: tuple[float, ...] = (0.25, 0.5, 0.75),
+                      frames: dict[str, pd.DataFrame] | None = None,
+                      previous: dict[str, str] = PREVIOUS_TERM_BY_TERM,
+                      baseline: tuple[str, ...] = BASELINE_TERM_IDS) -> pd.DataFrame:
+    """Compare fixed-curve forecasts at elapsed checkpoints with final actuals."""
+    if frames is None:
+        from data import data_dir, load_and_validate
+        frames, reports = load_and_validate(data_dir())
+        if any(report.errors for report in reports):
+            raise ValueError("データの取り込みにエラーがあります")
+    master = frames["course_master.csv"].set_index("term_id")
+    if term_id not in master.index:
+        raise ValueError(f"募集回がありません: {term_id}")
+    if term_id in baseline:
+        raise ValueError("基準回は着地予測の検証対象外です")
+    term = master.loc[term_id]
+    duration = (term.recruitment_end - term.recruitment_start).days + 1
+    apps = frames["applications_daily.csv"]
+    final = int(apps.loc[apps.term_id.eq(term_id) &
+                         apps.date.between(term.recruitment_start, term.recruitment_end),
+                         "applications"].sum())
+    rows = []
+    for checkpoint in checkpoints:
+        if not 0 < checkpoint < 1:
+            raise ValueError("経過割合は0より大きく1より小さい値にしてください")
+        elapsed_days = ceil(duration * checkpoint)
+        as_of = term.recruitment_start + pd.Timedelta(days=elapsed_days - 1)
+        row = progress_table(frames, as_of, previous, baseline).set_index("募集回").loc[term_id]
+        forecast = row["着地予測"]
+        rows.append({"募集回": term_id, "経過時点": checkpoint, "基準日": as_of.date(),
+                     "着地予測": forecast, "最終実数": final,
+                     "誤差率": _division(forecast - final, final) if pd.notna(forecast) else None})
     return pd.DataFrame(rows)
 
 

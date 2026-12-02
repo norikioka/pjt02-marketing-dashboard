@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from data import SCHEMAS, data_dir, load_and_validate
-from metrics import (backtest_first_red, channel_decline_table, channel_timeseries, funnel_table,
+from metrics import (backtest_first_red, backtest_forecast, channel_decline_table, channel_timeseries, funnel_table,
                      cpa_by_week, cumulative_share_curve, latest_data_date,
                      previous_comparison, progress_table, validate_settings)
 
@@ -61,6 +61,30 @@ def test_progress_curve_and_comparison_are_independent_of_targets():
     assert same_day.loc["spring", "累積件数"] == 40
     assert same_day.loc["autumn", "累積件数"] == 80
     assert same_day.loc["spring", "達成率"] == same_day.loc["autumn", "達成率"] == .4
+
+
+def test_forecast_and_backtest_use_fixed_curve_without_first_week():
+    frames = sample_frames()
+    frames["course_master.csv"].loc[1, "recruitment_end"] = pd.Timestamp("2025-01-30")
+    extra = pd.DataFrame({"date": pd.date_range("2025-01-21", periods=10),
+                          "term_id": ["autumn"] * 10, "applications": [20] * 10})
+    frames["applications_daily.csv"] = pd.concat([frames["applications_daily.csv"], extra],
+                                                   ignore_index=True)
+    table = progress_table(frames, pd.Timestamp("2025-01-17"),
+                           {"autumn": "spring"}, ("spring",)).set_index("募集回")
+    assert pd.isna(table.loc["autumn", "着地予測"])
+    assert pd.isna(table.loc["spring", "着地予測"])
+    result = backtest_forecast("autumn", frames=frames,
+                               previous={"autumn": "spring"}, baseline=("spring",))
+    assert result["基準日"].tolist() == [pd.Timestamp(day).date() for day in
+                                        ("2025-01-15", "2025-01-20", "2025-01-25")]
+    assert pd.isna(result.iloc[0]["着地予測"])
+    assert result.iloc[1]["着地予測"] == pytest.approx(400)
+    assert result.iloc[2]["誤差率"] == pytest.approx(0)
+    ended = progress_table(frames, pd.Timestamp("2025-01-30"),
+                           {"autumn": "spring"}, ("spring",)).set_index("募集回").loc["autumn"]
+    assert ended["着地予測"] == 400
+    assert ended["目標比"] == pytest.approx(2)
 
 
 def test_channel_rates_use_totals_and_cpa_uses_term_capture_rate():
