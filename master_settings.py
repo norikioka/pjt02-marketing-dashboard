@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from metrics import validate_settings
+
 FIELDS = ("course_id", "course_name", "landing_page", "term_id", "term_name",
           "recruitment_start", "recruitment_end", "course_start",
           "target_applications", "ad_budget_jpy")
@@ -57,7 +59,6 @@ def save_term(values: dict, csv_master: pd.DataFrame, db_path: Path = DB_PATH) -
     if not course_rows.empty and (course_rows.course_name.ne(row["course_name"]) |
                                   course_rows.landing_page.ne(row["landing_page"])).any():
         raise ValueError("同じ講座IDの講座名とLPを一致させてください")
-    from metrics import validate_settings
     validate_settings(pd.concat([others, pd.DataFrame([row])], ignore_index=True))
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(db_path)) as connection, connection:
