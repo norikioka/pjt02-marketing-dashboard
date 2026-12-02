@@ -1,6 +1,7 @@
 """Local course master overrides, stored separately from distributed CSVs."""
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pandas as pd
@@ -16,7 +17,7 @@ def overlay_master(master: pd.DataFrame, db_path: Path = DB_PATH) -> pd.DataFram
     """Apply full-row SQLite overrides to a typed CSV master."""
     if not db_path.is_file():
         return master
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection:
         overrides = pd.read_sql_query("SELECT * FROM course_terms", connection)
     if overrides.empty:
         return master
@@ -38,8 +39,8 @@ def save_term(values: dict, csv_master: pd.DataFrame, db_path: Path = DB_PATH) -
         row[field] = pd.Timestamp(row[field]).normalize()
     if row["recruitment_end"] < row["recruitment_start"]:
         raise ValueError("募集終了日は募集開始日以降にしてください")
-    if row["course_start"] < row["recruitment_end"]:
-        raise ValueError("開講日は募集終了日以降にしてください")
+    if row["course_start"] <= row["recruitment_end"]:
+        raise ValueError("開講日は募集終了日より後にしてください")
     for field, label, minimum in (("target_applications", "目標申込数", 1),
                                   ("ad_budget_jpy", "広告予算", 0)):
         if isinstance(row[field], bool) or int(row[field]) != row[field] or row[field] < minimum:
@@ -56,8 +57,10 @@ def save_term(values: dict, csv_master: pd.DataFrame, db_path: Path = DB_PATH) -
     if not course_rows.empty and (course_rows.course_name.ne(row["course_name"]) |
                                   course_rows.landing_page.ne(row["landing_page"])).any():
         raise ValueError("同じ講座IDの講座名とLPを一致させてください")
+    from metrics import validate_settings
+    validate_settings(pd.concat([others, pd.DataFrame([row])], ignore_index=True))
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
         columns = ", ".join(f"{field} TEXT" if field not in ("target_applications", "ad_budget_jpy")
                             else f"{field} INTEGER" for field in FIELDS)
         connection.execute(f"CREATE TABLE IF NOT EXISTS course_terms ({columns}, PRIMARY KEY (term_id))")
