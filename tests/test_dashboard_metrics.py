@@ -120,10 +120,12 @@ def test_funnel_keeps_channel_ga4_and_term_actual_separate():
     table, actual = funnel_table(frames, frames["course_master.csv"].iloc[1],
                                  pd.Timestamp("2025-01-20"))
     search = table.set_index("チャネル").loc["Paid Search"]
-    assert search["LP到達"] == 2000
+    # The first ten days are outside autumn's recruitment period.
+    assert search["LP到達"] == 1000
     assert search["申込ボタン（GA4）"] == 170
     assert search["本申込（GA4）"] == 100
     assert search["CVR①"] == pytest.approx(170 / 1000)
+    assert search["CVR①"] == pytest.approx(search["申込ボタン（GA4）"] / search["LP到達"])
     assert search["CVR②"] == pytest.approx(100 / 170)
     assert actual == 200
 

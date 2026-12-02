@@ -114,18 +114,14 @@ def funnel_table(frames: dict[str, pd.DataFrame], term: pd.Series,
                  as_of: pd.Timestamp) -> tuple[pd.DataFrame, int]:
     """Show GA4 stages by channel and actual applications for the whole term."""
     ga = _term_ga(frames, term)
-    ga = ga[ga.date.le(as_of)].copy()
-    active = ga.date.between(term.recruitment_start, term.recruitment_end)
-    ga["active_sessions"] = ga.sessions.where(active, 0)
-    ga["forms"] = ga.keyEvents_form_start.where(active, 0)
-    ga["submits"] = ga.keyEvents_application_submit.where(active, 0)
+    ga = _active(ga, term, as_of).copy()
     grouped = ga.groupby("sessionDefaultChannelGroup", as_index=False)[
-        ["sessions", "active_sessions", "forms", "submits"]].sum()
-    grouped["CVR①"] = grouped.apply(lambda row: _division(row.forms, row.active_sessions), axis=1)
-    grouped["CVR②"] = grouped.apply(lambda row: _division(row.submits, row.forms), axis=1)
+        ["sessions", "keyEvents_form_start", "keyEvents_application_submit"]].sum()
+    grouped["CVR①"] = grouped.apply(lambda row: _division(row.keyEvents_form_start, row.sessions), axis=1)
+    grouped["CVR②"] = grouped.apply(lambda row: _division(row.keyEvents_application_submit, row.keyEvents_form_start), axis=1)
     table = grouped.rename(columns={"sessionDefaultChannelGroup": "チャネル",
-                                    "sessions": "LP到達", "forms": "申込ボタン（GA4）",
-                                    "submits": "本申込（GA4）"})[
+                                    "sessions": "LP到達", "keyEvents_form_start": "申込ボタン（GA4）",
+                                    "keyEvents_application_submit": "本申込（GA4）"})[
         ["チャネル", "LP到達", "申込ボタン（GA4）", "本申込（GA4）", "CVR①", "CVR②"]]
     apps = frames["applications_daily.csv"]
     actual = int(apps.loc[apps.term_id.eq(term.term_id) &
