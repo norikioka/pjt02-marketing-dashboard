@@ -87,6 +87,14 @@ def test_forecast_and_backtest_use_fixed_curve_without_first_week():
     assert ended["目標比"] == pytest.approx(2)
 
 
+def test_finished_short_term_forecast_is_actual():
+    frames = sample_frames()
+    frames["course_master.csv"].loc[1, "recruitment_start"] = pd.Timestamp("2025-01-19")
+    row = progress_table(frames, pd.Timestamp("2025-01-20"),
+                         {"autumn": "spring"}, ("spring",)).set_index("募集回").loc["autumn"]
+    assert row["実数"] == row["着地予測"] == 40
+
+
 def test_channel_rates_use_totals_and_cpa_uses_term_capture_rate():
     frames = sample_frames()
     term = frames["course_master.csv"].iloc[1]

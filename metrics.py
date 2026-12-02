@@ -239,8 +239,8 @@ def progress_table(frames: dict[str, pd.DataFrame], as_of: pd.Timestamp,
         expected = sum(shares) / len(shares) if all(v is not None for v in shares) else None
         ended = as_of >= term.recruitment_end
         pace = _division(achievement, expected) if expected and not ended else None
-        forecast = (None if term.term_id in baseline or elapsed_days <= NO_PACE_JUDGMENT_DAYS
-                    else actual if ended else _division(actual, expected))
+        forecast = (None if term.term_id in baseline else actual if ended else
+                    None if elapsed_days <= NO_PACE_JUDGMENT_DAYS else _division(actual, expected))
         forecast_ratio = _division(forecast, term.target_applications)
         if term.term_id in baseline:
             judgment = "基準回"
