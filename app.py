@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from data import data_dir, load_and_validate, row_counts
-from metrics import (channel_decline_table, channel_timeseries, cpa_by_week,
+from metrics import (channel_decline_table, channel_timeseries, cpa_by_week, funnel_table,
                      latest_data_date, previous_comparison, progress_table)
 from settings import PREVIOUS_TERM_BY_TERM
 
@@ -20,8 +20,8 @@ def read_data(directory: str):
 
 
 frames, reports = read_data(str(data_dir()))
-tabs = st.tabs(["チャネル別時系列", "目標進捗", "前回比較", "チャネル悪化", "取り込み状況"])
-with tabs[4]:
+tabs = st.tabs(["チャネル別時系列", "ファネル", "目標進捗", "前回比較", "チャネル悪化", "取り込み状況"])
+with tabs[5]:
     st.dataframe(row_counts(reports), hide_index=True, width="stretch")
     for report in reports:
         st.subheader(report.name)
@@ -90,6 +90,19 @@ with tabs[0]:
                "媒体CPA（参考）＝広告費 ÷ 媒体側の成果件数。媒体ごとに計測方法が異なります。")
 
 with tabs[1]:
+    funnel_term_id = st.selectbox("ファネルの募集回", master.term_id.tolist())
+    funnel_term = master[master.term_id.eq(funnel_term_id)].iloc[0]
+    funnel, actual = funnel_table(frames, funnel_term, as_of)
+    shown = funnel.copy()
+    for col in ("LP到達", "申込ボタン（GA4）", "本申込（GA4）"):
+        shown[col] = shown[col].map(lambda v: f"{v:,.0f}")
+    for col in ("CVR①", "CVR②"):
+        shown[col] = shown[col].map(lambda v: f"{v:.2%}" if pd.notna(v) else "—")
+    st.dataframe(shown, hide_index=True, width="stretch")
+    st.metric("本申込（申込実績CSVの実数・募集回全体）", f"{actual:,}")
+    st.caption("LP到達はデータ最終日までの全期間のセッション数。申込ボタン率（CVR①）は募集期間内の申込ボタン数÷募集期間内のセッション数、申込完了率（CVR②）は募集期間内のGA4本申込数÷申込ボタン数。どちらも合計÷合計で計算します。GA4の本申込は実数より少ない計測値です。実数はチャネル別に割り当てられません。")
+
+with tabs[2]:
     progress = progress_table(frames, as_of)
     styled = progress.style.map(
         lambda v: "background-color: #f8c6c6" if v == "赤" else
@@ -105,7 +118,7 @@ with tabs[1]:
                "ペース比＝達成率÷期待達成率。開始7日間は判定せず、0.8未満は赤、0.9未満は黄。"
                "予算消化ペース＝（広告費累計÷広告予算）÷経過割合。0.9未満は使い残し、1.1超は使いすぎ。")
 
-with tabs[2]:
+with tabs[3]:
     comparable = [item for item in PREVIOUS_TERM_BY_TERM if item in master.term_id.values]
     if comparable:
         selected = st.selectbox("比較する募集回", comparable)
@@ -122,7 +135,7 @@ with tabs[2]:
     else:
         st.info("前回を設定した募集回はありません。")
 
-with tabs[3]:
+with tabs[4]:
     decline = channel_decline_table(frames, as_of)
     styled = decline.style.map(
         lambda v: "background-color: #f8c6c6" if v == "悪化" else "",

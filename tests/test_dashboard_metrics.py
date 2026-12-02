@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from data import SCHEMAS, data_dir, load_and_validate
-from metrics import (backtest_first_red, channel_decline_table, channel_timeseries,
+from metrics import (backtest_first_red, channel_decline_table, channel_timeseries, funnel_table,
                      cpa_by_week, cumulative_share_curve, latest_data_date,
                      previous_comparison, progress_table, validate_settings)
 
@@ -81,6 +81,19 @@ def test_channel_rates_use_totals_and_cpa_uses_term_capture_rate():
     # Term capture: (10+2)*10 / 200 = 0.6; one-day social ad cost is 50.
     assert last["推定CPA"] == pytest.approx(50 / (2 / .6))
     assert last["媒体CPA（参考）"] == pytest.approx(50 / 5)
+
+
+def test_funnel_keeps_channel_ga4_and_term_actual_separate():
+    frames = sample_frames()
+    table, actual = funnel_table(frames, frames["course_master.csv"].iloc[1],
+                                 pd.Timestamp("2025-01-20"))
+    search = table.set_index("チャネル").loc["Paid Search"]
+    assert search["LP到達"] == 2000
+    assert search["申込ボタン（GA4）"] == 170
+    assert search["本申込（GA4）"] == 100
+    assert search["CVR①"] == pytest.approx(170 / 1000)
+    assert search["CVR②"] == pytest.approx(100 / 170)
+    assert actual == 200
 
 
 def test_missing_ad_day_and_channel_decline_thresholds():
