@@ -50,6 +50,12 @@ with safe_tab(tabs[5], "取り込み状況"):
             st.warning(f"警告 {len(report.warnings):,}件（先頭50件を表示）")
             st.dataframe(pd.DataFrame({"警告": report.warnings[:50]}), hide_index=True,
                          width="stretch", placeholder="—")
+    warnings = pd.DataFrame([{"ファイル": report.name, "警告": warning}
+                             for report in reports for warning in report.warnings])
+    if not warnings.empty:
+        st.download_button("警告全件をCSVでダウンロード",
+                           warnings.to_csv(index=False).encode("utf-8-sig"),
+                           file_name="import_warnings.csv", mime="text/csv")
 
 if any(report.errors for report in reports):
     st.error("データのエラーを修正するとダッシュボードを表示できます。")
