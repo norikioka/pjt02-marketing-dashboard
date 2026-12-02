@@ -23,6 +23,9 @@ def read_data(directory: str):
 frames, reports = read_data(str(data_dir()))
 tabs = st.tabs(["チャネル別時系列", "ファネル", "目標進捗", "前回比較", "チャネル悪化", "取り込み状況", "管理画面"])
 with tabs[5]:
+    if st.button("データを再読み込み"):
+        read_data.clear()
+        st.rerun()
     st.dataframe(row_counts(reports), hide_index=True, width="stretch")
     for report in reports:
         st.subheader(report.name)
