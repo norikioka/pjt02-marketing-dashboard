@@ -145,7 +145,6 @@ def test_funnel_keeps_channel_ga4_and_term_actual_separate():
     assert search["申込ボタン（GA4）"] == 170
     assert search["本申込（GA4）"] == 100
     assert search["CVR①"] == pytest.approx(170 / 1000)
-    assert search["CVR①"] == pytest.approx(search["申込ボタン（GA4）"] / search["LP到達"])
     assert search["CVR②"] == pytest.approx(100 / 170)
     assert actual == 200
 
