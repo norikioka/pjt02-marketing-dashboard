@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from contextlib import contextmanager
+import logging
 
 import pandas as pd
 import streamlit as st
@@ -22,7 +23,9 @@ def safe_tab(tab, label):
         try:
             yield
         except Exception as exc:
+            logging.exception("%sを表示できません", label)
             st.error(f"{label}を表示できません: {exc}")
+            st.exception(exc)
 
 
 @st.cache_data
