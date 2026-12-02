@@ -64,6 +64,8 @@ with tabs[0]:
         shown["日付"] = shown["日付"].dt.date
         for col in ("CVR①", "CVR②"):
             shown[col] = shown[col].map(lambda v: f"{v:.2%}" if pd.notna(v) else "—")
+        for col in ("LP到達", "募集期間内セッション数"):
+            shown[col] = shown[col].map(lambda v: f"{v:,.0f}" if pd.notna(v) else "—")
         st.dataframe(shown, hide_index=True, width="stretch")
     st.subheader("広告CPA（週次）")
     cpa = cpa_by_week(frames, term, as_of)
@@ -93,7 +95,8 @@ with tabs[1]:
         lambda v: "background-color: #f8c6c6" if v == "赤" else
                   "background-color: #fff0b3" if v == "黄" else
                   "background-color: #e3f3e7" if v == "順調" else "",
-        subset=["判定"]).format({"達成率": "{:.1%}", "経過割合": "{:.1%}",
+        subset=["判定"]).format({"目標": "{:,.0f}", "実数": "{:,.0f}", "差": "{:,.0f}",
+                                "達成率": "{:.1%}", "経過割合": "{:.1%}",
                                 "期待達成率": "{:.1%}", "ペース比": "{:.2f}",
                                 "予算消化ペース": "{:.2f}"}, na_rep="—")
     st.dataframe(styled, hide_index=True, width="stretch")
@@ -113,6 +116,7 @@ with tabs[2]:
         shown = comparison.copy()
         shown["経過割合"] = shown["経過割合"].map(lambda v: f"{v:.1%}")
         shown["達成率"] = shown["達成率"].map(lambda v: f"{v:.1%}" if pd.notna(v) else "—")
+        shown["累積件数"] = shown["累積件数"].map(lambda v: f"{v:,.0f}" if pd.notna(v) else "—")
         st.dataframe(shown, hide_index=True, width="stretch")
         st.caption("横軸は各募集回の経過日数÷募集日数。達成率は各回の目標に対する累積実数です。")
     else:
@@ -122,7 +126,8 @@ with tabs[3]:
     decline = channel_decline_table(frames, as_of)
     styled = decline.style.map(
         lambda v: "background-color: #f8c6c6" if v == "悪化" else "",
-        subset=["判定"]).format({"CVR①前週比": "{:.2f}"}, na_rep="—")
+        subset=["判定"]).format({"直近7日セッション": "{:,.0f}",
+                                "CVR①前週比": "{:.2f}"}, na_rep="—")
     st.dataframe(styled, hide_index=True, width="stretch")
     st.caption("チャネル悪化＝募集期間内の直近7日 CVR① ÷ その前の7日 CVR①。"
                "直近7日セッションが300未満、募集開始14日未満、または分母が0なら判定なし。"
