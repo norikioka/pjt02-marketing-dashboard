@@ -2,6 +2,7 @@
 
 import csv
 import os
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -256,7 +257,7 @@ def _changes(frames: dict[str, pd.DataFrame], reports: dict[str, FileReport]) ->
                         reports[name].warnings.append(f"急変: {day.date()} {label} {measure}={value} 周辺中央値={baseline:g}")
 
 
-def load_and_validate(directory: Path) -> tuple[dict[str, pd.DataFrame], list[FileReport]]:
+def load_and_validate(directory: Path, settings_path: Path | None = None) -> tuple[dict[str, pd.DataFrame], list[FileReport]]:
     """Return typed DataFrames and reports, including checks across files."""
     frames: dict[str, pd.DataFrame] = {}
     reports: dict[str, FileReport] = {}
@@ -278,6 +279,12 @@ def load_and_validate(directory: Path) -> tuple[dict[str, pd.DataFrame], list[Fi
             reports[name] = FileReport(name, 0, [f"CSVを読めません: {type(exc).__name__}"], [])
             continue
         frames[name], reports[name] = _parse(name, raw)
+    if settings_path is not None and "course_master.csv" in frames and not reports["course_master.csv"].errors:
+        from master_settings import overlay_master
+        try:
+            frames["course_master.csv"] = overlay_master(frames["course_master.csv"], settings_path)
+        except (OSError, sqlite3.DatabaseError, ValueError) as exc:
+            reports["course_master.csv"].errors.append(f"管理設定を読めません: {exc}")
     _cross_checks(frames, reports)
     _missing_dates(frames, reports)
     _changes(frames, reports)

@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from data import data_dir, load_and_validate, row_counts
+from master_settings import DB_PATH, save_term
 from metrics import (channel_decline_table, channel_timeseries, cpa_by_week, funnel_table,
                      latest_data_date, previous_comparison, progress_table)
 from settings import PREVIOUS_TERM_BY_TERM
@@ -16,11 +17,11 @@ st.title("PJT02 マーケ数値管理")
 
 @st.cache_data
 def read_data(directory: str):
-    return load_and_validate(Path(directory))
+    return load_and_validate(Path(directory), DB_PATH)
 
 
 frames, reports = read_data(str(data_dir()))
-tabs = st.tabs(["チャネル別時系列", "ファネル", "目標進捗", "前回比較", "チャネル悪化", "取り込み状況"])
+tabs = st.tabs(["チャネル別時系列", "ファネル", "目標進捗", "前回比較", "チャネル悪化", "取り込み状況", "管理画面"])
 with tabs[5]:
     st.dataframe(row_counts(reports), hide_index=True, width="stretch")
     for report in reports:
@@ -145,3 +146,38 @@ with tabs[4]:
     st.caption("チャネル悪化＝募集期間内の直近7日 CVR① ÷ その前の7日 CVR①。"
                "直近7日セッションが300未満、募集開始14日未満、または分母が0なら判定なし。"
                "前週比0.7未満を悪化と判定します。")
+
+with tabs[6]:
+    st.caption("講座・募集回の設定は app_settings.db に保存します。配布CSVは変更しません。")
+    edit_id = st.selectbox("編集する募集回", ["新規追加", *master.term_id.tolist()])
+    current = master[master.term_id.eq(edit_id)]
+    existing = current.iloc[0] if not current.empty else None
+    def initial(field, fallback=""):
+        return str(existing[field]) if existing is not None else fallback
+    with st.form("course_settings"):
+        course_id = st.text_input("講座ID", initial("course_id"))
+        course_name = st.text_input("講座名", initial("course_name"))
+        landing_page = st.text_input("LP", initial("landing_page"))
+        term_id_input = st.text_input("募集回ID", initial("term_id"), disabled=existing is not None)
+        term_name = st.text_input("募集回名", initial("term_name"))
+        start = st.date_input("募集開始日", existing.recruitment_start.date() if existing is not None else "today")
+        end = st.date_input("募集終了日", existing.recruitment_end.date() if existing is not None else "today")
+        course_start = st.date_input("開講日", existing.course_start.date() if existing is not None else "today")
+        target = st.number_input("目標申込数", min_value=0, step=1,
+                                 value=int(existing.target_applications) if existing is not None else 1)
+        budget = st.number_input("広告予算（円）", min_value=0, step=1,
+                                 value=int(existing.ad_budget_jpy) if existing is not None else 0)
+        submitted = st.form_submit_button("保存")
+    if submitted:
+        values = dict(course_id=course_id, course_name=course_name, landing_page=landing_page,
+                      term_id=term_id_input, term_name=term_name, recruitment_start=start,
+                      recruitment_end=end, course_start=course_start,
+                      target_applications=target, ad_budget_jpy=budget)
+        try:
+            save_term(values, master, DB_PATH)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            read_data.clear()
+            st.success("保存しました。画面を再読み込みします。")
+            st.rerun()
