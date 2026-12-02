@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import math
 import random
 from datetime import date, timedelta
 from pathlib import Path
@@ -26,7 +27,8 @@ def generate(output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     rng = random.Random(20261128)
     master, ga, ads, applications = [], [], [], []
-    channels = ("Paid Search", "Paid Social", "Organic Search", "Direct")
+    channels = ("Organic Search", "Paid Search", "Organic Social", "Paid Social",
+                "Direct", "Referral", "Unassigned")
     platforms = ("Google広告", "Meta広告", "X広告")
     for number in range(50):
         course_id = "A" if number == 0 else "B" if number == 1 else f"C{number + 1:03d}"
@@ -46,27 +48,33 @@ def generate(output: Path) -> None:
                                ad_budget_jpy=rng.randint(500000, 3000000)))
             for offset in range(90):
                 day = start + timedelta(days=offset)
+                wave = 1 + .35 * math.sin(math.pi * offset / 89) + .08 * math.sin(2 * math.pi * offset / 7)
+                applications_count = max(0, round(12 * wave + rng.uniform(-1, 1)))
                 applications.append(dict(date=day.isoformat(), course_id=course_id,
-                                         term_id=term_id, applications=rng.randint(0, 20)))
+                                         term_id=term_id, applications=applications_count))
                 for platform in platforms:
-                    clicks = rng.randint(10, 150)
+                    clicks = max(1, round(70 * wave + rng.uniform(-3, 3)))
                     ads.append(dict(date=day.isoformat(), platform=platform,
                                     campaign_name=f"{term_id}_{platform}", course_id=course_id,
-                                    term_id=term_id, impressions=clicks * rng.randint(8, 30),
-                                    clicks=clicks, cost_jpy=clicks * rng.randint(40, 180),
-                                    platform_conversions=rng.randint(0, min(clicks, 12))))
+                                    term_id=term_id, impressions=clicks * 15,
+                                    clicks=clicks, cost_jpy=clicks * 100,
+                                    platform_conversions=max(0, round(clicks * .08 + rng.uniform(-1, 1)))))
         for offset in range((YEAR_END - YEAR_START).days + 1):
             day = YEAR_START + timedelta(days=offset)
             active = any(start <= day <= end for start, end, _ in terms)
-            for channel in channels:
-                sessions = rng.randint(30, 350)
-                forms = rng.randint(0, sessions // 5) if active else 0
-                submits = rng.randint(0, forms) if active else 0
-                users = rng.randint(max(1, sessions // 2), sessions)
+            for channel_index, channel in enumerate(channels):
+                weekly = .08 * math.sin(2 * math.pi * offset / 7)
+                term_wave = max((math.sin(math.pi * (day - start).days / 89)
+                                 for start, end, _ in terms if start <= day <= end), default=0)
+                sessions = max(1, round((95 + 12 * channel_index) *
+                                        (1 + weekly + .35 * term_wave) + rng.uniform(-3, 3)))
+                forms = max(0, round(sessions * .12 + rng.uniform(-1, 1))) if active else 0
+                submits = max(0, round(forms * .65 + rng.uniform(-1, 1))) if active else 0
+                users = round(sessions * .8)
                 ga.append(dict(date=day.strftime("%Y%m%d"), landingPage=lp,
                                sessionDefaultChannelGroup=channel, sessions=sessions,
-                               totalUsers=users, newUsers=rng.randint(0, users),
-                               engagedSessions=rng.randint(0, sessions),
+                               totalUsers=users, newUsers=round(users * .7),
+                               engagedSessions=round(sessions * .6),
                                keyEvents_form_start=forms,
                                keyEvents_application_submit=submits))
     write_csv(output / "course_master.csv", ["course_id", "course_name", "landing_page", "term_id",
