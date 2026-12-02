@@ -66,13 +66,14 @@ def test_load_types_counts_and_duckdb(tmp_path):
 
 def test_load_and_validate_overlays_settings_database(tmp_path):
     from master_settings import FIELDS
+    from contextlib import closing
     import sqlite3
 
     frames = fixture_frames()
     write_frames(tmp_path, frames)
     db = tmp_path / "settings.db"
     values = frames["course_master.csv"].iloc[0].to_dict() | {"target_applications": 250}
-    with sqlite3.connect(db) as connection:
+    with closing(sqlite3.connect(db)) as connection, connection:
         connection.execute("CREATE TABLE course_terms (" + ", ".join(
             f"{field} {'INTEGER' if field in ('target_applications', 'ad_budget_jpy') else 'TEXT'}"
             for field in FIELDS) + ", PRIMARY KEY (term_id))")
