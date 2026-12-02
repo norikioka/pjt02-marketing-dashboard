@@ -89,13 +89,14 @@ def test_forecast_and_backtest_use_fixed_curve_without_first_week():
 
 def test_backtest_forecast_ignores_applications_after_checkpoint():
     frames = sample_frames()
-    original = backtest_forecast("autumn", checkpoints=(.5,), frames=frames,
+    original = backtest_forecast("autumn", checkpoints=(.8,), frames=frames,
                                  previous={"autumn": "spring"}, baseline=("spring",))
     changed = {name: frame.copy() for name, frame in frames.items()}
-    later = changed["applications_daily.csv"].date.gt(pd.Timestamp("2025-01-15"))
+    later = changed["applications_daily.csv"].date.gt(pd.Timestamp("2025-01-18"))
     changed["applications_daily.csv"].loc[later, "applications"] = 999
-    modified = backtest_forecast("autumn", checkpoints=(.5,), frames=changed,
+    modified = backtest_forecast("autumn", checkpoints=(.8,), frames=changed,
                                  previous={"autumn": "spring"}, baseline=("spring",))
+    assert original.loc[0, "着地予測"] == pytest.approx(200)
     assert original.loc[0, "着地予測"] == modified.loc[0, "着地予測"]
     assert original.loc[0, "最終実数"] != modified.loc[0, "最終実数"]
 
