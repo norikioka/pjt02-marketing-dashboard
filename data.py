@@ -3,6 +3,7 @@
 import csv
 import os
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -299,6 +300,6 @@ def register_frames(connection: duckdb.DuckDBPyConnection, frames: dict[str, pd.
 
 def row_counts(reports: list[FileReport]) -> pd.DataFrame:
     source = pd.DataFrame([{"ファイル": r.name, "件数": r.row_count} for r in reports])
-    with duckdb.connect(":memory:") as connection:
+    with closing(duckdb.connect(":memory:")) as connection:
         connection.register("source", source)
         return connection.execute('SELECT "ファイル", CAST(SUM("件数") AS BIGINT) AS "件数" FROM source GROUP BY "ファイル" ORDER BY "ファイル"').df()
