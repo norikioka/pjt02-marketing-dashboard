@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
+import numpy as np
 import pandas as pd
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "../last/pjt02_data/pjt02_dummy_data"
@@ -173,11 +174,10 @@ def _cross_checks(frames: dict[str, pd.DataFrame], reports: dict[str, FileReport
         ga = frames["ga4_daily.csv"]
         if set(SCHEMAS["ga4_daily.csv"]["columns"]).issubset(ga.columns):
             intervals = master[["landing_page", "recruitment_start", "recruitment_end"]].dropna()
-            ga["_active"] = pd.Series(
-                [any(p == lp and start <= day <= end for lp, start, end in intervals.itertuples(index=False, name=None))
-                 if pd.notna(day) else False for p, day in zip(ga.landingPage, ga.date)],
-                index=ga.index,
-            )
+            active = pd.Series(False, index=ga.index)
+            for lp, start, end in intervals.itertuples(index=False, name=None):
+                active |= ga.landingPage.eq(lp).fillna(False) & ga.date.ge(start).fillna(False) & ga.date.le(end).fillna(False)
+            ga["_active"] = active.astype(bool)
 
 
 def _missing_dates(frames: dict[str, pd.DataFrame], reports: dict[str, FileReport]) -> None:
@@ -238,17 +238,25 @@ def _changes(frames: dict[str, pd.DataFrame], reports: dict[str, FileReport]) ->
                 # Duplicate rows must not become a fabricated sum.
                 daily = group.groupby("date")[measure].agg(["sum", "count"])
                 daily = daily[daily["count"] == 1]["sum"].sort_index()
-                for day, value in daily.items():
-                    neighbors = daily[(daily.index >= day - pd.Timedelta(days=CHANGE_WINDOW_DAYS)) &
-                                      (daily.index <= day + pd.Timedelta(days=CHANGE_WINDOW_DAYS)) &
-                                      (daily.index != day)]
+                if daily.empty:
+                    continue
+                # Lay the series on a full calendar so each day's ±window
+                # neighbours are fixed column offsets (NaN where no data).
+                calendar = daily.reindex(pd.date_range(daily.index[0], daily.index[-1])).to_numpy(dtype=float)
+                padded = np.pad(calendar, CHANGE_WINDOW_DAYS, constant_values=np.nan)
+                offsets = range(-CHANGE_WINDOW_DAYS, CHANGE_WINDOW_DAYS + 1)
+                windows = np.stack([padded[CHANGE_WINDOW_DAYS + k:CHANGE_WINDOW_DAYS + k + len(calendar)]
+                                    for k in offsets if k != 0], axis=1)
+                before = (~np.isnan(windows[:, :CHANGE_WINDOW_DAYS])).sum(axis=1)
+                after = (~np.isnan(windows[:, CHANGE_WINDOW_DAYS:])).sum(axis=1)
+                position = (daily.index - daily.index[0]).days
+                for day, value, pos in zip(daily.index, daily.to_numpy(), position):
                     # A symmetric baseline avoids calling recruitment opening
                     # and closing days abrupt changes just because one side has
                     # no eligible observations.
-                    if (sum(neighbors.index < day) < MIN_BASELINE_DAYS or
-                            sum(neighbors.index > day) < MIN_BASELINE_DAYS):
+                    if before[pos] < MIN_BASELINE_DAYS or after[pos] < MIN_BASELINE_DAYS:
                         continue
-                    baseline = float(neighbors.median())
+                    baseline = float(np.nanmedian(windows[pos]))
                     if baseline <= 0:
                         continue
                     if measure.startswith("keyEvents_") and abs(value - baseline) < MIN_KEY_EVENT_DELTA:
