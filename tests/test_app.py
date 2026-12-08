@@ -57,7 +57,7 @@ def _run_app(monkeypatch, directory: Path):
 def test_all_tabs_render_with_synthetic_data(tmp_path, monkeypatch):
     _write_data(tmp_path)
     app = _run_app(monkeypatch, tmp_path)
-    assert len(app.tabs) == 7
+    assert len(app.tabs) == 8
     assert all(tab.children for tab in app.tabs)
     assert not app.exception
     assert not app.error
@@ -78,8 +78,28 @@ def test_broken_previous_relationship_is_shown_without_uncaught_exception(tmp_pa
                            [str(broken[field]) if field in ("recruitment_start", "recruitment_end", "course_start")
                             else broken[field] for field in FIELDS])
     app = _run_app(monkeypatch, tmp_path)
-    assert len(app.tabs) == 7
+    assert len(app.tabs) == 8
     assert all(tab.children for tab in app.tabs)
-    assert len(app.exception) == 1
+    # 目標進捗 and AI要約 both depend on the previous-term settings; each shows it inside its tab.
+    assert len(app.exception) == 2
     assert "前回関係" in app.exception[0].message
     assert any("前回関係" in element.value for element in app.error)
+
+
+def test_ai_summary_tab_calls_llm_only_on_button_and_shows_check(tmp_path, monkeypatch):
+    import insight
+    calls = []
+
+    def fake(facts, model_id, client=None):
+        calls.append(model_id)
+        return {"text": "【注力すべきチャネル】\n該当なし：なし\n【特筆すべき数値の変化】\n- 残りは999件",
+                "model_id": model_id, "focus": insight.focus_channel(facts),
+                "input_tokens": 10, "output_tokens": 5, "latency_s": 0.1}
+
+    monkeypatch.setattr(insight, "summarize", fake)
+    _write_data(tmp_path)
+    app = _run_app(monkeypatch, tmp_path)
+    assert calls == []
+    app.button[-1].click().run()
+    assert len(calls) == 1
+    assert any("999" in w.value for w in app.warning)

@@ -7,6 +7,7 @@ dependencies = [
     "streamlit",
     "duckdb",
     "pandas",
+    "boto3>=1.44.20",
 ]
 
 [dependency-groups]

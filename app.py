@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from contextlib import contextmanager
+import json
 import logging
 
 import pandas as pd
@@ -12,6 +13,7 @@ from master_settings import DB_PATH, save_term
 from metrics import (channel_decline_table, channel_timeseries, cpa_by_week, funnel_table,
                      latest_data_date, previous_comparison, progress_table)
 from settings import PREVIOUS_TERM_BY_TERM
+from insight import MODELS, build_facts, focus_channel, summarize, verify
 
 st.set_page_config(page_title="PJT02 マーケ数値管理", layout="wide")
 st.title("PJT02 マーケ数値管理")
@@ -34,7 +36,7 @@ def read_data(directory: str):
 
 
 frames, reports = read_data(str(data_dir()))
-tabs = st.tabs(["チャネル別時系列", "ファネル", "目標進捗", "前回比較", "チャネル悪化", "取り込み状況", "管理画面"])
+tabs = st.tabs(["チャネル別時系列", "ファネル", "目標進捗", "前回比較", "チャネル悪化", "取り込み状況", "管理画面", "AI要約"])
 with safe_tab(tabs[5], "取り込み状況"):
     if st.button("データを再読み込み"):
         read_data.clear()
@@ -207,3 +209,38 @@ with safe_tab(tabs[6], "管理画面"):
             read_data.clear()
             st.success("保存しました。画面を再読み込みします。")
             st.rerun()
+
+with safe_tab(tabs[7], "AI要約"):
+    st.caption("選んだ募集回の計算済みの数値だけを Amazon Bedrock（講座の AWS 環境の Nova Micro／Lite）に渡し、"
+               "文章にまとめます。判定（ペース・チャネル悪化・注力チャネル）はルールで先に決め、AIには判定させません。"
+               "ボタンを押したときだけ呼び出します。")
+    ai_term = st.selectbox("要約する募集回", master.term_id.tolist(), key="ai_term")
+    ai_model = st.radio("モデル", list(MODELS), horizontal=True, key="ai_model")
+    facts = build_facts(frames, as_of, ai_term)
+    focus = focus_channel(facts)
+    st.write(f"ルールで決めた注力すべきチャネル：**{focus}**")
+    key = (ai_term, str(as_of.date()), ai_model, json.dumps(facts, ensure_ascii=False, sort_keys=True))
+    cache = st.session_state.setdefault("ai_summaries", {})
+    if st.button("要約を作る"):
+        try:
+            cache[key] = summarize(facts, MODELS[ai_model])
+        except Exception as exc:  # missing boto3, credentials, or Bedrock errors
+            # Details (may include account IDs / ARNs) go to the log, not the screen.
+            logging.exception("AI要約の呼び出しに失敗")
+            st.error(f"要約を作れませんでした（{type(exc).__name__}）。AWS へのログインと Bedrock の利用権限を確認してください。")
+    if key in cache:
+        result = cache[key]
+        check = verify(result["text"], facts, result["focus"])
+        if not check["unmatched_numbers"] and check["focus_ok"]:
+            st.success(f"照合OK：要約中の数値 {check['numbers_found']} 個がすべて入力の数値と一致し、注力チャネルもルールと一致しました。")
+        else:
+            problems = []
+            if check["unmatched_numbers"]:
+                problems.append("入力にない数値：" + "、".join(check["unmatched_numbers"]))
+            if not check["focus_ok"]:
+                problems.append(f"注力チャネルがルール（{result['focus']}）と一致しません")
+            st.warning("照合で食い違いがあります。下の要約をそのまま使わないでください。\n\n" + "\n\n".join(problems))
+        st.text(result["text"])
+        st.caption(f"モデル {result['model_id']}／入力 {result['input_tokens']} トークン・出力 {result['output_tokens']} トークン／{result['latency_s']:.1f} 秒")
+    with st.expander("AIに渡した数値（JSON）"):
+        st.json(facts)
