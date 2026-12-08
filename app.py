@@ -215,7 +215,8 @@ with safe_tab(tabs[7], "AI要約"):
                "文章にまとめます。判定（ペース・チャネル悪化・注力チャネル）はルールで先に決め、AIには判定させません。"
                "ボタンを押したときだけ呼び出します。")
     ai_term = st.selectbox("要約する募集回", master.term_id.tolist(), key="ai_term")
-    ai_model = st.radio("モデル", list(MODELS), horizontal=True, key="ai_model")
+    # Default per the pre-registered rule: Micro missed the number-match target (2026-12-08 eval), so Lite.
+    ai_model = st.radio("モデル", list(MODELS), index=list(MODELS).index("Nova Lite"), horizontal=True, key="ai_model")
     facts = build_facts(frames, as_of, ai_term)
     focus = focus_channel(facts)
     st.write(f"ルールで決めた注力すべきチャネル：**{focus}**")

@@ -25,7 +25,7 @@ TERMS = ("A-2026A", "B-2026A", "C-2026", "D-2026A", "E-2027S")
 SHARES = (0.25, 0.5, 0.75)
 # USD per 1M tokens (input, output), us-east-1 on-demand. Source: AWS Price List API.
 # None = not yet verified; cost is then reported as 未確認 rather than guessed.
-PRICES = {"Nova Lite": (0.06, 0.24), "Nova Micro": None}
+PRICES = {"Nova Lite": (0.06, 0.24), "Nova Micro": (0.035, 0.14)}  # verified 2026-12-07 (Lite) and 2026-12-08 (Micro)
 
 
 def eval_inputs(frames):
